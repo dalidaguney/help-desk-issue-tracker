@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -41,7 +41,7 @@ def create_access_token(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
-    expire_time = datetime.now(timezone.utc) + expires_delta
+    expire_time = datetime.now(UTC) + expires_delta
     token_data.update({"exp": expire_time})
 
     return jwt.encode(

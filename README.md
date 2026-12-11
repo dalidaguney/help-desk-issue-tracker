@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/dalidaguney/help-desk-issue-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/dalidaguney/help-desk-issue-tracker/actions/workflows/ci.yml)
 
-A REST API for managing help desk tickets, users, and comments. Built with FastAPI, SQLAlchemy, and SQLite.
+A REST API for managing help desk tickets, users, and comments, with optional AI triage that classifies each new ticket using an LLM. Built with FastAPI, SQLAlchemy, and SQLite.
 
 ## Features
 
@@ -13,6 +13,9 @@ A REST API for managing help desk tickets, users, and comments. Built with FastA
 - Ticket creation, listing, viewing, and updating
 - Administrator-only ticket assignment and deletion
 - Ticket comments
+- AI triage: an LLM suggests a category, priority and one-sentence summary for each new ticket
+- Schema-validated LLM output with retries and a safe fallback when the LLM is unavailable
+- Evaluation script that measures triage accuracy on 30 hand-labeled tickets
 - Ownership and assignment-based access controls
 - Ticket status and priority validation
 - Interactive Swagger API documentation
@@ -23,7 +26,7 @@ A REST API for managing help desk tickets, users, and comments. Built with FastA
 
 ## Technologies
 
-Python, FastAPI, SQLAlchemy, SQLite, Pydantic, python-jose, pwdlib, python-dotenv, and Uvicorn.
+Python, FastAPI, SQLAlchemy, SQLite, Pydantic, httpx, python-jose, pwdlib, python-dotenv, and Uvicorn. AI triage works with the OpenAI or Anthropic API.
 
 ## Getting Started
 
@@ -142,6 +145,7 @@ Swagger adds the `Bearer` prefix automatically. If the token expires, log in aga
 | GET    | `/tickets/{ticket_id}`          | View a ticket                       |
 | PATCH  | `/tickets/{ticket_id}`          | Update a ticket                     |
 | DELETE | `/tickets/{ticket_id}`          | Delete a ticket as an administrator |
+| POST   | `/tickets/{ticket_id}/triage`   | Run AI triage again (administrator) |
 | POST   | `/tickets/{ticket_id}/comments` | Add a comment                       |
 | GET    | `/tickets/{ticket_id}/comments` | List comments                       |
 
@@ -227,6 +231,62 @@ New tickets start with `open` status. The default priority is `medium`.
 
 Explicit `null` values are rejected for title, description, status, and priority during updates. Administrators can set `assigned_to_id` to `null` to remove an assignment.
 
+## AI Ticket Triage
+
+When a ticket is created, the API asks an LLM to classify it and stores three extra fields:
+
+| Field         | Values                                                                      |
+| ------------- | --------------------------------------------------------------------------- |
+| `ai_category` | `bug`, `account_access`, `billing`, `feature_request`, `how_to`, `other`    |
+| `ai_priority` | `low`, `medium`, `high` (a suggestion; the user's own `priority` is kept)    |
+| `ai_summary`  | One sentence describing the request                                         |
+
+### How it works
+
+1. The ticket is saved first, so a slow or failing LLM never loses a ticket.
+2. `triage.py` sends the title and description to the LLM with a system prompt and a JSON schema. OpenAI uses structured outputs (`response_format` with a strict JSON schema); Anthropic uses a forced tool call with the same schema.
+3. The answer is validated with Pydantic. Unknown categories, missing fields or invalid JSON are rejected.
+4. Failed calls are retried up to three times with a short backoff. If all attempts fail, the AI fields stay empty and the API keeps working.
+5. The prompt tells the model to treat ticket text as data, so instructions written inside a ticket are ignored (tested in the evaluation set).
+
+### Configuration
+
+Add these values to `.env`. Leave `LLM_PROVIDER` empty to turn AI triage off.
+
+```text
+LLM_PROVIDER=openai        # or anthropic
+LLM_MODEL=<model name from your provider>
+LLM_API_KEY=<your API key>
+```
+
+The API key stays in `.env`, which is excluded from Git. Tests never call a real LLM: they replace the HTTP call with fake responses.
+
+If you created `helpdesk.db` before this feature was added, delete it once so the new columns are created.
+
+### Evaluation
+
+`eval/tickets.jsonl` contains 30 hand-labeled tickets, including edge cases such as a security incident, a cosmetic bug and a prompt-injection attempt. Run:
+
+```bash
+python -m eval.run_eval
+```
+
+The script prints category and priority accuracy and writes the mismatches to `eval/results.md`.
+
+#### Results (OpenAI `gpt-4.1-mini`, 30 tickets, 0 failed calls)
+
+| Prompt version | Category accuracy | Priority accuracy |
+| -------------- | ----------------- | ----------------- |
+| v1             | 28/30 (93%)       | 21/30 (70%)       |
+| v2             | 29/30 (97%)       | 26/30 (87%)       |
+
+- **v1:** 7 of the 9 priority errors were over-prioritization: single-user problems such as a locked account or a double charge were marked `high`.
+- **v2:** the prompt got a clearer priority rubric (`high` only for many users, data loss or security risk; urgent wording alone does not make a ticket `high`). Priority errors dropped from 9 to 4.
+- **Still wrong in v2:** two single-user login problems are still marked `high`, a payment page that rejects all cards is labeled `bug` instead of `billing`, and a wrong company name on an invoice is marked `medium` instead of `low`. A bulk user import request is marked `low` instead of `medium`.
+- The prompt-injection ticket was classified normally in both versions.
+- **Limitation:** the prompt was improved using the same 30 tickets it was tested on, so v2 numbers are likely optimistic. A separate, unseen test set is the next step. Full reports: `eval/results_v1.md` and `eval/results.md`.
+
+
 ## Permissions
 
 All new accounts receive the `employee` role. Registration does not allow users to choose administrator permissions.
@@ -293,11 +353,16 @@ help-desk-issue-tracker/
 ├── manage.py
 ├── models.py
 ├── schemas.py
+├── triage.py
+├── eval/
+│   ├── tickets.jsonl
+│   └── run_eval.py
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── tests/
 │   ├── conftest.py
-│   └── test_api.py
+│   ├── test_api.py
+│   └── test_triage.py
 ├── .gitignore
 └── README.md
 ```
@@ -307,6 +372,7 @@ Local files created during setup or use include `.env`, `.venv/`, and `helpdesk.
 ## Project Status
 
 This portfolio project has a working API, authentication and authorization,
-automated tests, code-quality checks, container packaging, persistent container
-storage, health monitoring, and continuous integration. A graphical user
+AI triage with structured LLM output and an evaluation set, automated tests,
+code-quality checks, container packaging, persistent container storage, health
+monitoring, and continuous integration. A graphical user
 interface is outside the current project scope.

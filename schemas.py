@@ -75,6 +75,9 @@ class TicketResponse(BaseModel):
     priority: str
     created_by_id: int
     assigned_to_id: int | None
+    ai_category: str | None = None
+    ai_priority: str | None = None
+    ai_summary: str | None = None
     created_at: datetime
     updated_at: datetime | None
 

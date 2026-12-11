@@ -19,6 +19,7 @@ from schemas import (
     UserCreate,
     UserResponse,
 )
+from triage import classify_ticket
 
 app = FastAPI(title="Help Desk Issue Tracker")
 
@@ -130,9 +131,58 @@ def create_ticket(
 
     database.add(new_ticket)
     database.commit()
+
+    # AI triage runs after the ticket is saved, so a slow or failing
+    # LLM never loses the ticket.
+    apply_triage(new_ticket)
+    database.commit()
     database.refresh(new_ticket)
 
     return new_ticket
+
+
+def apply_triage(ticket: Ticket) -> bool:
+    result = classify_ticket(ticket.title, ticket.description)
+
+    if result is None:
+        return False
+
+    ticket.ai_category = result.category
+    ticket.ai_priority = result.suggested_priority
+    ticket.ai_summary = result.summary
+    return True
+
+
+@app.post("/tickets/{ticket_id}/triage", response_model=TicketResponse)
+def retriage_ticket(
+    ticket_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    database: Annotated[Session, Depends(get_db)],
+):
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only admins can run triage again",
+        )
+
+    ticket = database.query(Ticket).filter(Ticket.id == ticket_id).first()
+
+    if ticket is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ticket not found",
+        )
+
+    if not apply_triage(ticket):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI triage is not available right now",
+        )
+
+    database.commit()
+    database.refresh(ticket)
+
+    return ticket
 
 
 @app.get("/tickets", response_model=list[TicketResponse])

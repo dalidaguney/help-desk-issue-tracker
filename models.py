@@ -43,6 +43,11 @@ class Ticket(Base):
         nullable=True,
     )
 
+    # Filled by AI triage; empty when triage is off or fails.
+    ai_category = Column(String(30), nullable=True)
+    ai_priority = Column(String(20), nullable=True)
+    ai_summary = Column(String(200), nullable=True)
+
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),

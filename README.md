@@ -355,13 +355,17 @@ help-desk-issue-tracker/
 ├── schemas.py
 ├── triage.py
 ├── eval/
+│   ├── __init__.py
 │   ├── tickets.jsonl
-│   └── run_eval.py
+│   ├── run_eval.py
+│   ├── results_v1.md
+│   └── results.md
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── tests/
 │   ├── conftest.py
 │   ├── test_api.py
+│   ├── test_manage.py
 │   └── test_triage.py
 ├── .gitignore
 └── README.md
